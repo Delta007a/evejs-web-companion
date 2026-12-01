@@ -173,6 +173,35 @@ test("a hosted restart reopens the exact same saved belt cycle with its new Bot 
     identity: JSON.stringify(["op", "epoch", 1, 11, 300, 99, "restored"]),
   });
 });
+test("a released pilot can join a relocated belt only with its original cycle owner and no pending write", async () => {
+  const command = { kind: "mining-cycle" };
+  const old = {
+    version: 1,
+    identity,
+    nextOrdinal: 3,
+    pending: command,
+    closed: false,
+    retired: [],
+    lastCycle: { gain: 42 },
+  };
+  const document = store(old),
+    currentRun = { ...run, botID: "new", resumed: true, setup: { ...setup, beltID: 100 } };
+  const reopen = (retargetedBotID: string) =>
+    createFleetMiningCycle(currentRun, session, () => {}, () => false, {
+      document, retargetedBotID,
+    });
+  await assert.rejects(reopen("bot"), /different mining identity/);
+  assert.deepEqual(document.read(), old);
+  document.write({ ...old, pending: null });
+  await assert.rejects(reopen("other-bot"), /different mining identity/);
+  await reopen("bot");
+  assert.deepEqual(document.read(), {
+    ...old,
+    identity: JSON.stringify(["op", "epoch", 1, 11, 300, 100, "new"]),
+    approach: null,
+    pending: null,
+  });
+});
 function settler(drones: unknown, active: unknown) {
   const fetcher: typeof fetch = async (input) => {
     const path = new URL(String(input)).pathname;

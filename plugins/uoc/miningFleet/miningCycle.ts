@@ -175,6 +175,7 @@ export async function createFleetMiningCycle(
     compressionFactory?: typeof createCompressionController;
     authority?: () => { state: string; target: Target; claim: Claim | null } | null;
     timing?: MccTiming;
+    retargetedBotID?: string;
   },
 ): Promise<MiningCycle> {
   const setup = run.setup as unknown as FleetSetup,
@@ -237,7 +238,10 @@ export async function createFleetMiningCycle(
   )
     throw Error("Fleet mining cycle record is malformed.");
   let cycleOwner = run.botID;
+  let retargeted = false;
   if (state && state.identity !== identity && !state.closed) {
+    const mismatch =
+      "An open cycle in this fleet generation has a different mining identity; reconciliation is required.";
     let previous: unknown;
     try {
       previous = JSON.parse(state.identity);
@@ -249,12 +253,19 @@ export async function createFleetMiningCycle(
       !Array.isArray(previous) ||
       previous.length !== 7 ||
       typeof previous[6] !== "string" ||
-      !previous[6] ||
-      JSON.stringify(previous.slice(0, 6)) !== JSON.stringify(scope)
+      !previous[6]
     )
-      throw Error(
-        "An open cycle in this fleet generation has a different mining identity; reconciliation is required.",
-      );
+      throw Error(mismatch);
+    if (JSON.stringify(previous.slice(0, 6)) !== JSON.stringify(scope)) {
+      if (
+        previous[6] !== injected?.retargetedBotID ||
+        state.pending !== null ||
+        (injected?.compressionDocument?.read() as { pending?: unknown } | null)?.pending ||
+        JSON.stringify(previous.slice(0, 5)) !== JSON.stringify(scope.slice(0, 5))
+      )
+        throw Error(mismatch);
+      retargeted = true;
+    }
     cycleOwner = previous[6];
   }
   if (!state || (state.closed && state.identity !== identity))
@@ -278,6 +289,7 @@ export async function createFleetMiningCycle(
   if (state.closed) throw Error("This fleet mining cycle is already closed.");
   // Keep the issuing owner's scope intact while its native command outcome is unknown.
   if (!state.pending) {
+    if (retargeted) state.approach = null;
     state.identity = identity;
     cycleOwner = run.botID;
   }
